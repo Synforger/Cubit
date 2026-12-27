@@ -1,0 +1,82 @@
+# =============================================================================
+# <repo> / Taskfile
+# =============================================================================
+# This file is the repository's own. The template's common tasks (ci, docs,
+# versions, audit, release, GitHub settings, template sync) come from
+# .tooling/Taskfile.yml, included below. Do not repeat them here; only `audit`
+# and `gen-notices` may be excluded from the include and rewritten.
+#
+# The language-specific tasks are thin stubs: fill them in with your stack's
+# commands. `ci:repo` is the repository's part of `task ci`.
+# =============================================================================
+
+version: '3'
+
+includes:
+  template:
+    taskfile: ./.tooling/Taskfile.yml
+    flatten: true
+
+tasks:
+  default:
+    desc: Show available tasks
+    cmds:
+      - task --list
+
+  ci:repo:
+    desc: This repository's gates (run by `task ci`)
+    cmds:
+      - task: lint
+      - task: test:unit
+
+  # ---------------------------------------------------------------------------
+  # Stack stubs — replace each echo with your project's real command. Keeping
+  # the task names stable means every derived repo answers to the same verbs
+  # regardless of language.
+  # ---------------------------------------------------------------------------
+  setup:
+    desc: Initial setup (stub — fill in your stack's dependency install)
+    cmds:
+      - echo "task setup is a stub — define your stack's install command here"
+
+  update:
+    desc: Update dependencies (stub)
+    cmds:
+      - echo "task update is a stub — define your stack's update command"
+
+  lint:
+    desc: Run lint (stub)
+    cmds:
+      - echo "task lint is a stub — define your stack's linter"
+
+  # `test:unit` runs only the tests a change needs when it hands the selector's output to the runner (bats shown;
+  # what the selection promises is in CONTRIBUTING.md, "Running only the tests a change needs"):
+  #
+  #   cmds:
+  #     - python3 .tooling/runners/select_tests.py | python3 .tooling/runners/run_bats.py --limit 6 --selection -
+  #
+  # A stack that is not bats hands the list of test files to its own command, and runs nothing for an empty list:
+  #
+  #   cmds:
+  #     - |
+  #       files="$(python3 .tooling/runners/select_tests.py --files)"
+  #       if [ -n "$files" ]; then pytest $files; fi
+  test:unit:
+    desc: Run unit tests (stub)
+    cmds:
+      - echo "task test:unit is a stub — define your stack's unit test command"
+
+  test:integration:
+    desc: Run integration tests (stub)
+    cmds:
+      - echo "task test:integration is a stub — define your stack's integration test command"
+
+  build:
+    desc: Build artefacts (stub)
+    cmds:
+      - echo "task build is a stub — define your stack's build command"
+
+  run:
+    desc: Run the application (stub)
+    cmds:
+      - echo "task run is a stub — define your stack's run command"
