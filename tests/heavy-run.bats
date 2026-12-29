@@ -206,15 +206,15 @@ PYTHON
     [ "$status" -eq 0 ]
 }
 
-@test "on a narrow line a run waits when a quarter of the CPUs' count of heavy runs were let in 10 minutes ago or less, and names them" {
+@test "on a narrow line a run waits when half the CPUs' count of heavy runs were let in 10 minutes ago or less, and names them" {
     fake_cores 8
     set_line narrow
-    hold_claim 540 test:backend
+    hold_claim 540 test:backend; hold_claim 540 test:backend; hold_claim 540 test:backend
     enters
     hold_claim 660 older
     enters
     hold_claim 540 test:backend
-    line_waits "test:backend (9 min), test:backend (9 min)"
+    line_waits "test:backend (9 min), test:backend (9 min), test:backend (9 min), test:backend (9 min)"
 }
 
 @test "on a narrow line heavy runs let in more than 10 minutes ago hold no run back, however many are live" {
@@ -234,7 +234,7 @@ PYTHON
 }
 
 @test "on a narrow line a heavy run whose start cannot be read counts as let in 10 minutes ago or less" {
-    fake_cores 8
+    fake_cores 4
     set_line narrow
     hold_claim unreadable
     enters
@@ -263,7 +263,7 @@ PYTHON
 }
 
 @test "a run that waited leaves one line: when, which run and tab, the seconds in all and by reason" {
-    fake_cores 8
+    fake_cores 4
     set_memory 1.5 1
     start_heavy test:frontend true
     wait_for "${BATS_TEST_TMPDIR}/err.txt" "heavy_run: waiting test:frontend"
