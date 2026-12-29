@@ -464,18 +464,34 @@ run_selected() {
         | python3 '${RUNNERS}/run_bats.py' --limit 5 --selection - $*"
 }
 
-@test "on a narrow or stop load line a run takes one file at a time, and the selection's line names the count" {
+@test "on a narrow load line a run takes half the CPUs, on a stop line one file, and the selection's line names the count" {
     write_bats "${TESTS}/one.bats" true
-    for state in narrow stop; do
-        use_platform "${state}"
+    fake_cores 8
+    local state count
+    for state in narrow:4 stop:1 under:8; do
+        count="${state#*:}"
+        use_platform "${state%:*}"
         run_selected
         [ "$status" -eq 0 ] || { echo "$output"; false; }
-        [ "${lines[0]}" = "test-select: kind=all areas=- files=1 parallel=1" ] || { echo "${state}: ${output}"; false; }
-        [[ "$output" == *"bats: kind=all files=1 not-selected=0 red=0 again-by-itself=0 jobs=1 "* ]]
+        [ "${lines[0]}" = "test-select: kind=all areas=- files=1 parallel=${count}" ] || { echo "${state}: ${output}"; false; }
+        [[ "$output" == *"bats: kind=all files=1 not-selected=0 red=0 again-by-itself=0 jobs=${count} "* ]]
     done
-    use_platform under
+}
+
+@test "on a narrow load line the claims of other runs still bound the count, and one CPU runs one file" {
+    write_bats "${TESTS}/one.bats" true
+    fake_cores 8
+    use_platform narrow
+    sleep 30 3>&- &
+    local live=$!
+    write_claim "${live}" 6
     run_selected
-    [ "${lines[0]}" = "test-select: kind=all areas=- files=1 parallel=$(cpu_count)" ] || { echo "$output"; false; }
+    kill "${live}"
+    [ "${lines[0]}" = "test-select: kind=all areas=- files=1 parallel=2" ] || { echo "$output"; false; }
+    rm "${CLAIMS}/${live}.json"
+    fake_cores 1
+    run_selected
+    [ "${lines[0]}" = "test-select: kind=all areas=- files=1 parallel=1" ] || { echo "$output"; false; }
 }
 
 @test "a run takes what the CPUs leave after the live claims of other runs, never below 1, and removes a gone run's claim" {

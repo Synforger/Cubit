@@ -9,6 +9,13 @@ TEMPLATE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # does, without one, and a test that tries the claims names a folder of its own.
 unset AGENT_PLATFORM_ROOT
 
+# fake_cores <count> — every python started after this counts the machine as having <count> CPUs.
+fake_cores() {
+    mkdir -p "${BATS_TEST_TMPDIR}/cores"
+    printf 'import os\nos.cpu_count = lambda: %s\n' "$1" > "${BATS_TEST_TMPDIR}/cores/sitecustomize.py"
+    export PYTHONPATH="${BATS_TEST_TMPDIR}/cores"
+}
+
 # mk_derived_repo — create a minimal post-init repo layout and cd into it.
 mk_derived_repo() {
     local dir="${BATS_TEST_TMPDIR}/derived-${RANDOM}"

@@ -10,9 +10,10 @@ load helpers
 setup() {
     # The pid of a run left in the background; a name of its own, emptied here, so teardown stops only what this test started.
     RUN_PID=""
-    HOLDER_PID=""
+    HOLDER_PIDS=""
     export AGENT_PLATFORM_ROOT="${BATS_TEST_TMPDIR}/platform"
     CLAIMS="${AGENT_PLATFORM_ROOT}/state/platform/heavy-claims"
+    WAITS="${AGENT_PLATFORM_ROOT}/state/platform/heavy-waits.jsonl"
     mkdir -p "${CLAIMS}"
     export HEAVY_RUN_MEMORY_FILE="${BATS_TEST_TMPDIR}/memory.json"
     export PWA_SID="ses_fixture"
@@ -23,7 +24,7 @@ setup() {
 
 teardown() {
     if [ -n "${RUN_PID}" ]; then kill "${RUN_PID}" 2>/dev/null || true; fi
-    if [ -n "${HOLDER_PID}" ]; then kill "${HOLDER_PID}" 2>/dev/null || true; fi
+    release_claims
 }
 
 # set_memory <free GB> <level> — what the gate reads as the machine's memory.
@@ -60,16 +61,73 @@ start_heavy() {
     RUN_PID=$!
 }
 
-# hold_claim <seconds before now it started> — the claim of another live heavy run, held by a process of this test.
+# hold_claim <seconds before now it started, or `unreadable`> [label] — the claim of another live heavy run, held by
+# a process of this test.
 hold_claim() {
     sleep 120 3>&- &
-    HOLDER_PID=$!
-    python3 - "${CLAIMS}/${HOLDER_PID}.json" "${HOLDER_PID}" "$1" <<'PYTHON'
+    local holder=$!
+    HOLDER_PIDS="${HOLDER_PIDS} ${holder}"
+    python3 - "${CLAIMS}/${holder}.json" "${holder}" "$1" "${2:-other}" <<'PYTHON'
 import json, sys
 from datetime import datetime, timedelta
-started = datetime.now().astimezone() - timedelta(seconds=float(sys.argv[3]))
-open(sys.argv[1], "w").write(json.dumps({"pid": int(sys.argv[2]), "parallel": 1, "cwd": "/", "label": "other",
-    "sid": "", "command_pid": 1, "started": started.isoformat(timespec="seconds")}))
+started = "unreadable"
+if sys.argv[3] != "unreadable":
+    before = datetime.now().astimezone() - timedelta(seconds=float(sys.argv[3]))
+    started = before.isoformat(timespec="seconds")
+open(sys.argv[1], "w").write(json.dumps({"pid": int(sys.argv[2]), "parallel": 1, "cwd": "/", "label": sys.argv[4],
+    "sid": "", "command_pid": 1, "started": started}))
+PYTHON
+}
+
+# release_claims — end the processes that hold claims; waited for, so the next run reads them as gone.
+release_claims() {
+    local holder
+    for holder in ${HOLDER_PIDS}; do
+        kill "${holder}" 2>/dev/null || true
+        wait "${holder}" 2>/dev/null || true
+    done
+    HOLDER_PIDS=""
+}
+
+# set_line <state> — the machine's load line.
+set_line() {
+    printf '{"state": "%s"}\n' "$1" > "${AGENT_PLATFORM_ROOT}/state/platform/load-line.json"
+}
+
+# line_waits <runs it names> — a run with room in memory waits for the load line and says for which runs.
+line_waits() {
+    : > "${BATS_TEST_TMPDIR}/err.txt"
+    "${HEAVY[@]}" --label build --settle-seconds 0 -- true > /dev/null 2> "${BATS_TEST_TMPDIR}/err.txt" 3>&- &
+    RUN_PID=$!
+    wait_for "${BATS_TEST_TMPDIR}/err.txt" "heavy_run: waiting build free=8.0 level=1 reason=line behind=$1"
+    kill "${RUN_PID}"; wait "${RUN_PID}" || true; RUN_PID=""
+}
+
+# enters — a run is let in without a wait.
+enters() {
+    rm -f "${BATS_TEST_TMPDIR}/entered"
+    : > "${BATS_TEST_TMPDIR}/err.txt"
+    "${HEAVY[@]}" --label build --settle-seconds 0 -- touch "${BATS_TEST_TMPDIR}/entered" \
+        > /dev/null 2> "${BATS_TEST_TMPDIR}/err.txt" 3>&- &
+    RUN_PID=$!
+    local count
+    for count in $(seq 200); do
+        if [ -e "${BATS_TEST_TMPDIR}/entered" ]; then wait "${RUN_PID}"; RUN_PID=""; return 0; fi
+        if grep -qF "heavy_run: waiting" "${BATS_TEST_TMPDIR}/err.txt"; then break; fi
+        sleep 0.1
+    done
+    echo "the run was not let in:"; cat "${BATS_TEST_TMPDIR}/err.txt"
+    return 1
+}
+
+# record_wait <waited seconds> — the record's own door, without a wait to sit through.
+record_wait() {
+    PYTHONPATH="${RUNNERS}" PYTHONDONTWRITEBYTECODE=1 python3 - "${AGENT_PLATFORM_ROOT}" "$1" <<'PYTHON'
+import sys
+from pathlib import Path
+import wait_record
+wait_record.record_wait(Path(sys.argv[1]), "direct", "", float(sys.argv[2]),
+                        {"memory": float(sys.argv[2]), "line": 0.0, "settle": 0.0})
 PYTHON
 }
 
@@ -146,30 +204,123 @@ PYTHON
     [ "$status" -eq 0 ]
 }
 
-@test "on a narrow or stop load line a run waits for the heavy run that is live, and not on an under line" {
-    local state
+@test "on a narrow line a run waits for a heavy run let in 10 minutes ago or less, names it, and not for an older one" {
+    fake_cores 8
+    set_line narrow
+    hold_claim 540 test:backend
+    line_waits "test:backend (9 min)"
+    release_claims
+    hold_claim 660 test:backend
+    enters
+}
+
+@test "on a narrow line a run waits when as many heavy runs as half the CPUs, at least one, are live" {
+    fake_cores 8
+    set_line narrow
+    hold_claim 3600; hold_claim 3600; hold_claim 3600
+    enters
     hold_claim 3600
-    for state in narrow stop; do
-        printf '{"state": "%s"}\n' "${state}" > "${AGENT_PLATFORM_ROOT}/state/platform/load-line.json"
-        : > "${BATS_TEST_TMPDIR}/err.txt"
-        "${HEAVY[@]}" --label build --settle-seconds 0 -- true > /dev/null 2> "${BATS_TEST_TMPDIR}/err.txt" 3>&- &
-        RUN_PID=$!
-        wait_for "${BATS_TEST_TMPDIR}/err.txt" "heavy_run: waiting build free=8.0 level=1 reason=line"
-        kill "${RUN_PID}"; wait "${RUN_PID}" || true; RUN_PID=""
-    done
-    printf '{"state": "under"}\n' > "${AGENT_PLATFORM_ROOT}/state/platform/load-line.json"
-    run heavy --label build --settle-seconds 0 -- true
-    [ "$status" -eq 0 ]
+    line_waits "other (60 min), other (60 min), other (60 min), other (60 min)"
+    release_claims
+    fake_cores 1
+    hold_claim 3600
+    line_waits "other (60 min)"
+}
+
+@test "on a narrow line a heavy run whose start cannot be read counts as just let in" {
+    fake_cores 8
+    set_line narrow
+    hold_claim unreadable
+    line_waits "other (? min)"
+}
+
+@test "on a stop line a run waits for any live heavy run, and on an under line for none" {
+    fake_cores 8
+    set_line stop
+    hold_claim 3600
+    line_waits "other (60 min)"
+    release_claims
+    set_line under
+    hold_claim 60
+    enters
 }
 
 @test "the claims of a run_bats run are not heavy runs: they do not make a run wait on a narrow line" {
-    printf '{"state": "narrow"}\n' > "${AGENT_PLATFORM_ROOT}/state/platform/load-line.json"
+    fake_cores 1
+    set_line narrow
     sleep 120 3>&- &
-    HOLDER_PID=$!
-    printf '{"pid": %s, "parallel": 4, "started": "2026-12-07T19:00:00+09:00", "cwd": "/"}\n' "${HOLDER_PID}" \
-        > "${CLAIMS}/${HOLDER_PID}.json"
-    run heavy --label build --settle-seconds 0 -- true
-    [ "$status" -eq 0 ]
+    HOLDER_PIDS="$!"
+    printf '{"pid": %s, "parallel": 4, "started": "2026-12-07T19:00:00+09:00", "cwd": "/"}\n' "${HOLDER_PIDS}" \
+        > "${CLAIMS}/${HOLDER_PIDS}.json"
+    enters
+}
+
+@test "a run that waited leaves one line: when, which run and tab, the seconds in all and by reason" {
+    fake_cores 8
+    set_memory 1.5 1
+    start_heavy test:frontend true
+    wait_for "${BATS_TEST_TMPDIR}/err.txt" "heavy_run: waiting test:frontend"
+    sleep 1.1
+    set_line narrow
+    hold_claim 60
+    set_memory 8 1
+    wait_for "${BATS_TEST_TMPDIR}/err.txt" "reason=line"
+    sleep 1.1
+    release_claims
+    wait "${RUN_PID}"
+    RUN_PID=""
+    python3 - "${WAITS}" <<'PYTHON'
+import json, sys
+from datetime import datetime
+lines = open(sys.argv[1]).read().splitlines()
+assert len(lines) == 1, lines
+record = json.loads(lines[0])
+assert sorted(record) == ["at", "label", "reasons", "sid", "waited_seconds"], record
+assert (record["label"], record["sid"]) == ("test:frontend", "ses_fixture"), record
+assert datetime.fromisoformat(record["at"]).utcoffset() is not None, record
+reasons = record["reasons"]
+assert sorted(reasons) == ["line", "memory", "settle"], record
+assert reasons["memory"] >= 1 and reasons["line"] >= 1 and reasons["settle"] == 0, record
+assert record["waited_seconds"] >= 2, record
+PYTHON
+}
+
+@test "a run let in at once, or after less than a second, leaves no record" {
+    enters
+    [ ! -e "${WAITS}" ]
+    record_wait 0.9
+    [ ! -e "${WAITS}" ]
+    record_wait 1
+    record_wait 1
+    [ "$(grep -c '"label": "direct"' "${WAITS}")" -eq 2 ]
+}
+
+@test "the record of waits drops its older half when it passes 1 MB" {
+    python3 -c 'for number in range(11000): print("{\"n\": %05d, \"pad\": \"%s\"}" % (number, "x" * 80))' > "${WAITS}"
+    record_wait 2
+    python3 - "${WAITS}" <<'PYTHON'
+import os, sys
+lines = open(sys.argv[1]).read().splitlines()
+assert os.path.getsize(sys.argv[1]) < 1024 * 1024
+assert len(lines) == 11001 - 11001 // 2, len(lines)
+assert lines[0].startswith('{"n": 05500,'), lines[0]
+assert lines[-2].startswith('{"n": 10999,'), lines[-2]
+assert '"label": "direct"' in lines[-1], lines[-1]
+PYTHON
+}
+
+@test "a record that cannot be written changes nothing about the run" {
+    mkdir "${WAITS}"
+    set_memory 1.5 1
+    start_heavy build sh -c 'exit 6'
+    wait_for "${BATS_TEST_TMPDIR}/err.txt" "heavy_run: waiting build"
+    sleep 1.1
+    set_memory 8 1
+    local code=0
+    wait "${RUN_PID}" || code=$?
+    RUN_PID=""
+    [ "${code}" -eq 6 ] || { cat "${BATS_TEST_TMPDIR}/err.txt"; false; }
+    [ "$(grep -vcE '^heavy_run: (waiting|entered) ' "${BATS_TEST_TMPDIR}/err.txt")" -eq 0 ]
 }
 
 @test "without a platform folder, in CI, and inside another heavy run the command runs as it is, whatever the memory" {
