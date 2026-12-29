@@ -10,10 +10,12 @@ TEMPLATE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 unset AGENT_PLATFORM_ROOT
 
 # fake_cores <count> — every python started after this counts the machine as having <count> CPUs.
+# Each count has a folder of its own: python would read the cached bytecode of a file written again within a second.
 fake_cores() {
-    mkdir -p "${BATS_TEST_TMPDIR}/cores"
-    printf 'import os\nos.cpu_count = lambda: %s\n' "$1" > "${BATS_TEST_TMPDIR}/cores/sitecustomize.py"
-    export PYTHONPATH="${BATS_TEST_TMPDIR}/cores"
+    local folder="${BATS_TEST_TMPDIR}/cores-$1"
+    mkdir -p "${folder}"
+    printf 'import os\nos.cpu_count = lambda: %s\n' "$1" > "${folder}/sitecustomize.py"
+    export PYTHONPATH="${folder}"
 }
 
 # mk_derived_repo — create a minimal post-init repo layout and cd into it.
