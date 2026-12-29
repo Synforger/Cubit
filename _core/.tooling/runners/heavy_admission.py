@@ -3,8 +3,8 @@
 Called by heavy_run.py. A run is let in when the memory has room (free and inactive memory of at least 3 GB and
 memory-pressure level 1), when the machine's load line (load_line.py) does not hold it behind the live heavy runs, and
 when no other heavy run was let in a moment ago, so the one that came first has taken its memory before the next reads
-it. A `narrow` line holds it while a heavy run let in 10 minutes ago or less is live (one whose start cannot be read
-counts as such), or while as many heavy runs as half the CPUs are live; fewer and older ones do not hold it. A `stop`
+it. A `narrow` line holds it while the live heavy runs let in 10 minutes ago or less (one whose start cannot be read
+counts as such) number a quarter of the CPUs, at least 1, or more; older ones are not counted, however many. A `stop`
 line holds it while any heavy run is live. It also names the other machine a run may go to (`remote_machine`).
 """
 
@@ -23,8 +23,12 @@ MIN_FREE_GB = 3.0
 CALM_LEVEL = 1
 #: Seconds after one heavy run was let in before the next may be: a started command takes its memory in that time.
 SETTLE_SECONDS = 10.0
-#: Minutes after a heavy run was let in during which a `narrow` line keeps the next one waiting for it.
+#: Minutes after a heavy run was let in during which a `narrow` line counts it.
 YOUNG_RUN_MINUTES = 10
+#: CPUs for each young heavy run a `narrow` line holds a run back at (2 runs on 8 CPUs). With the CPUs full a short run
+#: takes about 1.5 times its CPU seconds both alone and 4 at once, so a queue of one only adds time; the memory
+#: conditions guard the amount of work.
+CPUS_PER_YOUNG_RUN = 4
 WAIT_MEMORY = "memory"
 WAIT_LINE = "line"
 WAIT_SETTLE = "settle"
@@ -75,15 +79,16 @@ def line_holders(line_state: str | None, documents: list[dict[str, object]], cor
     """The other heavy runs the load line makes a run wait for; empty when the line does not hold it.
 
     `line_state` is None when the machine writes no load line, and `documents` are the live claims of the others. A
-    `stop` line, and a `narrow` one with half the CPUs' count of heavy runs live, names them all; else a `narrow` line
-    names those let in `YOUNG_RUN_MINUTES` ago or less.
+    `stop` line names every live heavy run. A `narrow` one names those let in `YOUNG_RUN_MINUTES` ago or less, once
+    they number the CPUs divided by `CPUS_PER_YOUNG_RUN` (at least 1).
     """
     if line_state not in (parallel_rules.NARROW, parallel_rules.STOP):
         return []
     runs = [_live_run(document, now) for document in heavy_runs(documents)]
-    if line_state == parallel_rules.STOP or len(runs) >= parallel_rules.half_of_cores(cores):
+    if line_state == parallel_rules.STOP:
         return runs
-    return [run for run in runs if run.age_seconds is None or run.age_seconds <= YOUNG_RUN_MINUTES * 60]
+    young = [run for run in runs if run.age_seconds is None or run.age_seconds <= YOUNG_RUN_MINUTES * 60]
+    return young if len(young) >= max(1, cores // CPUS_PER_YOUNG_RUN) else []
 
 
 def waiting_reason(reading: memory_reading.MemoryReading, holders: Sequence[LiveRun],

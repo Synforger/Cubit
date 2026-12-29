@@ -99,8 +99,10 @@ line_waits() {
     : > "${BATS_TEST_TMPDIR}/err.txt"
     "${HEAVY[@]}" --label build --settle-seconds 0 -- true > /dev/null 2> "${BATS_TEST_TMPDIR}/err.txt" 3>&- &
     RUN_PID=$!
-    wait_for "${BATS_TEST_TMPDIR}/err.txt" "heavy_run: waiting build free=8.0 level=1 reason=line behind=$1"
+    local line="heavy_run: waiting build free=8.0 level=1 reason=line behind=$1"
+    wait_for "${BATS_TEST_TMPDIR}/err.txt" "${line}"
     kill "${RUN_PID}"; wait "${RUN_PID}" || true; RUN_PID=""
+    grep -qxF -- "${line}" "${BATS_TEST_TMPDIR}/err.txt" || { cat "${BATS_TEST_TMPDIR}/err.txt"; return 1; }
 }
 
 # enters — a run is let in without a wait.
@@ -204,34 +206,40 @@ PYTHON
     [ "$status" -eq 0 ]
 }
 
-@test "on a narrow line a run waits for a heavy run let in 10 minutes ago or less, names it, and not for an older one" {
+@test "on a narrow line a run waits when a quarter of the CPUs' count of heavy runs were let in 10 minutes ago or less, and names them" {
     fake_cores 8
     set_line narrow
     hold_claim 540 test:backend
-    line_waits "test:backend (9 min)"
-    release_claims
-    hold_claim 660 test:backend
     enters
+    hold_claim 660 older
+    enters
+    hold_claim 540 test:backend
+    line_waits "test:backend (9 min), test:backend (9 min)"
 }
 
-@test "on a narrow line a run waits when as many heavy runs as half the CPUs, at least one, are live" {
+@test "on a narrow line heavy runs let in more than 10 minutes ago hold no run back, however many are live" {
     fake_cores 8
     set_line narrow
-    hold_claim 3600; hold_claim 3600; hold_claim 3600
+    hold_claim 660; hold_claim 3600; hold_claim 3600; hold_claim 3600; hold_claim 3600
     enters
-    hold_claim 3600
-    line_waits "other (60 min), other (60 min), other (60 min), other (60 min)"
-    release_claims
-    fake_cores 1
-    hold_claim 3600
-    line_waits "other (60 min)"
 }
 
-@test "on a narrow line a heavy run whose start cannot be read counts as just let in" {
+@test "on a narrow line one CPU waits for one heavy run let in 10 minutes ago or less" {
+    fake_cores 1
+    set_line narrow
+    hold_claim 3600
+    enters
+    hold_claim 540
+    line_waits "other (9 min)"
+}
+
+@test "on a narrow line a heavy run whose start cannot be read counts as let in 10 minutes ago or less" {
     fake_cores 8
     set_line narrow
     hold_claim unreadable
-    line_waits "other (? min)"
+    enters
+    hold_claim unreadable
+    line_waits "other (? min), other (? min)"
 }
 
 @test "on a stop line a run waits for any live heavy run, and on an under line for none" {
@@ -245,9 +253,8 @@ PYTHON
     enters
 }
 
-@test "the claims of a run_bats run are not heavy runs: they do not make a run wait on a narrow line" {
-    fake_cores 1
-    set_line narrow
+@test "the claims of a run_bats run are not heavy runs: they do not make a run wait on a stop line" {
+    set_line stop
     sleep 120 3>&- &
     HOLDER_PIDS="$!"
     printf '{"pid": %s, "parallel": 4, "started": "2026-12-07T19:00:00+09:00", "cwd": "/"}\n' "${HOLDER_PIDS}" \
@@ -262,6 +269,7 @@ PYTHON
     wait_for "${BATS_TEST_TMPDIR}/err.txt" "heavy_run: waiting test:frontend"
     sleep 1.1
     set_line narrow
+    hold_claim 60
     hold_claim 60
     set_memory 8 1
     wait_for "${BATS_TEST_TMPDIR}/err.txt" "reason=line"
