@@ -1,4 +1,4 @@
-# personal-template
+# Cubit
 
 > 🇬🇧 English: [README.md](README.md)
 
@@ -11,7 +11,7 @@
 | カテゴリ | 中身 |
 |---|---|
 | **ローカル CI 完結** | `task lint` / `task test:unit` / `task docs:check` で品質ガードが手元で全部走る (= GitHub Actions 課金ゼロ運用) |
-| **匿名性ガード** | [guard-dispatcher](https://github.com/Synforger/guard-dispatcher) (= マシン全体の hooks 関所) が commit / push / PR 境界で個人名 / 業務識別子の混入を機械検出。 本 template は repo 固有 hook (= branch guard + gitleaks) だけを持つ |
+| **匿名性ガード** | [Pitch](https://github.com/Synforger/Pitch) (= マシン全体の hooks 関所) が commit / push / PR 境界で個人名 / 業務識別子の混入を機械検出。 本 template は repo 固有 hook (= branch guard + gitleaks) だけを持つ |
 | **secret ガード** | pre-commit hook に gitleaks 同梱、 API key / password / private key の流入を機械検出 |
 | **docs 鮮度ガード** | md 内の path 参照 / `task` 名 / tree 図 / git conflict marker (4 軸) が実態と一致するか機械検証 |
 | **型の取り込み** | `task template:sync` で型の最新の file を取り込み、 手の書き換えは commit の hook と `task ci` が断る (`task lint:template`) |
@@ -24,7 +24,7 @@
 | **branch protection** | gh CLI で main / develop の保護を 1 発設定 |
 | **対話 personalization** | パッケージ名 / GitHub URL / バージョン等の placeholder を対話的に置換 |
 
-派生プロジェクトは上記機構が全部入った状態でスタートできる。 派生実例 = [claude-code-statusline](https://github.com/Synforger/claude-code-statusline) 。
+派生プロジェクトは上記機構が全部入った状態でスタートできる。 派生実例 = [Lantern](https://github.com/Synforger/Lantern) 。
 
 ## なぜ local-first か (CI の位置づけ)
 
@@ -40,7 +40,7 @@
 
 ```bash
 # 1. このテンプレを「Use this template」 で新 repo 作成 → clone
-gh repo create synforger/<new-project> --template synforger/personal-template --clone
+gh repo create synforger/<new-project> --template Synforger/Cubit --clone
 
 # 2. テンプレ構造を root に展開 (= _core を昇格、 template 残骸を削除)
 cd <new-project>

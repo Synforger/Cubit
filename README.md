@@ -1,4 +1,4 @@
-# personal-template
+# Cubit
 
 > 🇯🇵 日本語版: [README.ja.md](README.ja.md)
 
@@ -8,14 +8,14 @@ shared by every derived project) to the repo root and your project
 starts with the full toolchain below already wired.
 
 Living example of a derived repository:
-[claude-code-statusline](https://github.com/Synforger/claude-code-statusline).
+[Lantern](https://github.com/Synforger/Lantern).
 
 ## What you get
 
 | category | contents |
 |---|---|
 | **Local-first CI** | `task lint` / `task test:unit` / `task docs:check` run every quality gate on your machine — zero GitHub Actions billing |
-| **Anonymity guard** | [guard-dispatcher](https://github.com/Synforger/guard-dispatcher) (machine-wide hooks gate) machine-checks commits / pushes / PRs for identity leaks; this template ships only the repo-specific hook (branch guard + gitleaks) |
+| **Anonymity guard** | [Pitch](https://github.com/Synforger/Pitch) (machine-wide hooks gate) machine-checks commits / pushes / PRs for identity leaks; this template ships only the repo-specific hook (branch guard + gitleaks) |
 | **Secret guard** | gitleaks in the pre-commit hook catches API keys, passwords, private keys before they leave the working tree |
 | **Docs freshness guard** | verifies that paths, `task` names, tree diagrams, and conflict markers inside your markdown match reality (4 axes) |
 | **Template sync** | `task template:sync` takes the template's latest files; the commit hook and `task ci` refuse a hand edit of one (`task lint:template`) |
@@ -32,7 +32,7 @@ Living example of a derived repository:
 
 ```bash
 # 1. Create a new repo from this template, then clone it
-gh repo create <owner>/<new-project> --template Synforger/personal-template --clone
+gh repo create <owner>/<new-project> --template Synforger/Cubit --clone
 
 # 2. Promote the template structure to the repo root
 cd <new-project>
