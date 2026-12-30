@@ -161,7 +161,7 @@ shipped_paths() { grep -vE '^(#|!|\?|$)' "${TEMPLATE}/_core/.tooling/template/pa
     template_commit_all "newer clean"
     # the template's address answered by the fixture, so no network is used
     run env GIT_CONFIG_COUNT=1 "GIT_CONFIG_KEY_0=url.file://${TEMPLATE}.insteadOf" \
-        GIT_CONFIG_VALUE_0=https://github.com/Synforger/personal-template.git \
+        GIT_CONFIG_VALUE_0=https://github.com/Synforger/Cubit.git \
         python3 .tooling/template/sync.py
     [ "$status" -eq 0 ] || { echo "$output"; false; }
     grep -q '# newer' "${SHIPPED}"

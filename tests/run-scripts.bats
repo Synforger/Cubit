@@ -223,13 +223,15 @@ write_claim() {
         > "${CLAIMS}/$1.json"
 }
 
-@test "on a narrow or stop load line a run takes one script at a time, else as many as the CPUs, and a machine without a platform folder as many as its CPUs" {
+@test "a narrow load line halves the scripts at a time and a stop line leaves one, else as many as the CPUs, and a machine without a platform folder as many as its CPUs" {
     write_script "${TESTS}/one.sh" "true"
-    for state in narrow stop; do
-        use_platform "${state}"
+    fake_cores 8
+    local state
+    for state in narrow:4 stop:1; do
+        use_platform "${state%:*}"
         run "${RUN[@]}" --limit 5 "${TESTS}/one.sh"
         [ "$status" -eq 0 ] || { echo "$output"; false; }
-        [[ "$output" == *"scripts: files=1 not-started=0 red=0 jobs=1 "* ]] || { echo "${state}: ${output}"; false; }
+        [[ "$output" == *"scripts: files=1 not-started=0 red=0 jobs=${state#*:} "* ]] || { echo "${state}: ${output}"; false; }
     done
     use_platform under
     run "${RUN[@]}" --limit 5 "${TESTS}/one.sh"
