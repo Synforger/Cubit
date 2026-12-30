@@ -6,7 +6,7 @@
 
 ```bash
 # 1. このテンプレを「Use this template」 で新 repo 作成 → clone
-gh repo create synforger/<new-project> --template synforger/personal-template --clone
+gh repo create synforger/<new-project> --template Synforger/Cubit --clone
 
 # 2. テンプレ構造を root に展開 (= _core を昇格、 template 残骸を削除)
 cd <new-project>
