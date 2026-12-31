@@ -55,6 +55,21 @@ selected() {
     [[ "$output" == *"tests/helpers.bash -> every test (declared to run every test)"* ]]
 }
 
+@test "a changed table is named with the files its rows name and the rows, and a row that cannot be used says why" {
+    echo 'main.py | tests/b.bats | B starts.' >> app/contracts.txt
+    selected --dry-run
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [[ "$output" == *"app/contracts.txt -> app/tests/b.bats (rows: added line 2: main.py)"* ]] || { echo "$output"; false; }
+    git checkout -q -- app/contracts.txt
+    echo '# only a comment' >> app/contracts.txt
+    selected --dry-run
+    [[ "$output" == *"app/contracts.txt -> no test (no row of the table changed)"* ]] || { echo "$output"; false; }
+    echo 'main.py | tests/gone.bats | Gone starts.' >> app/contracts.txt
+    selected --dry-run
+    [ "$status" -eq 3 ]
+    [[ "$output" == *"app/contracts.txt -> every test (app/contracts.txt:3 names app/tests/gone.bats"* ]] || { echo "$output"; false; }
+}
+
 @test "a dry run runs no test, and nothing is run for a change of documents only" {
     echo 'x = 2' > app/main.py
     selected --dry-run

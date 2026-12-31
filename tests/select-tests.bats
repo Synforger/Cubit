@@ -64,9 +64,9 @@ setup() {
     [ "${lines[0]}" = "test-select: kind=none areas=- files=0" ]
 }
 
-@test "a shared fixture, a table, the area declaration and the selection declaration select every test" {
+@test "a shared fixture, the area declaration and the selection declaration select every test" {
     local path
-    for path in tests/helpers.bash app/contracts.txt .tooling/repo/test-areas.txt .tooling/repo/test-select.txt \
+    for path in tests/helpers.bash .tooling/repo/test-areas.txt .tooling/repo/test-select.txt \
                 Taskfile.yml .tooling/runners/run_bats.py; do
         mkdir -p "$(dirname "${path}")"
         echo "# changed" >> "${path}"
@@ -270,4 +270,134 @@ setup() {
     echo 'v = 1' > shared/util.py
     select_report
     [ "${lines[0]}" = "test-select: kind=part areas=root-contracts.txt files=1" ]
+}
+
+# publish_app_rows <row>... — app's table holds these rows on the base branch; back on the feature branch after.
+publish_app_rows() {
+    printf '%s\n' '# table' "$@" > app/contracts.txt
+    commit_all "rows of the app table"
+    git push -q origin HEAD:develop
+}
+
+ROW_A='main.py | tests/a.bats | A starts.'
+ROW_B='main.py | tests/b.bats | B starts.'
+EVERY_TEST='test-select: kind=all areas=app/contracts.txt,lib/contracts.txt files=3'
+
+@test "a row added to a table selects the one test file it names, and says which row" {
+    publish_app_rows "${ROW_A}"
+    echo "${ROW_B}" >> app/contracts.txt
+    select_report
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "test-select: kind=part areas=app/contracts.txt files=1" ] || { echo "$output"; false; }
+    [ "${lines[1]}" = "app/tests/b.bats" ]
+    [[ "$output" == *"note: app/contracts.txt: added line 3: main.py"* ]] || { echo "$output"; false; }
+    [[ "$output" == *"not-selected: 2"* ]]
+}
+
+@test "a row removed from a table, and a row rewritten, select the test files the rows named and name" {
+    publish_app_rows "${ROW_A}" "${ROW_B}"
+    printf '%s\n' '# table' "${ROW_A}" > app/contracts.txt
+    select_report
+    [ "${lines[0]}" = "test-select: kind=part areas=app/contracts.txt files=1" ] || { echo "$output"; false; }
+    [ "${lines[1]}" = "app/tests/b.bats" ]
+    [[ "$output" == *"note: app/contracts.txt: removed line 3 of the base: main.py"* ]] || { echo "$output"; false; }
+    printf '%s\n' '# table' 'main.py | tests/a.bats | A starts twice.' "${ROW_B}" > app/contracts.txt
+    select_report
+    [ "${lines[0]}" = "test-select: kind=part areas=app/contracts.txt files=1" ] || { echo "$output"; false; }
+    [ "${lines[1]}" = "app/tests/a.bats" ]
+    printf '%s\n' '# table' 'main.py | tests/b.bats | A starts.' "${ROW_B}" > app/contracts.txt
+    select_report
+    [ "${lines[0]}" = "test-select: kind=part areas=app/contracts.txt files=2" ] || { echo "$output"; false; }
+}
+
+@test "comments, blank lines, the padding and the order of the rows add no test" {
+    publish_app_rows "${ROW_A}" "${ROW_B}"
+    printf '%s\n' '# another header' '' 'main.py      |   tests/b.bats | B starts.' '  # inside' "${ROW_A}" \
+        > app/contracts.txt
+    select_report
+    [ "${lines[0]}" = "test-select: kind=none areas=- files=0" ] || { echo "$output"; false; }
+    [[ "$output" == *"not-selected: 3"* ]]
+    echo 'y = 2' > lib/core.py
+    select_report
+    [ "${lines[0]}" = "test-select: kind=part areas=lib/contracts.txt files=1" ] || { echo "$output"; false; }
+}
+
+@test "a new test file with its row selects its area and not the other one" {
+    publish_app_rows "${ROW_A}" "${ROW_B}"
+    write_bats app/tests/new.bats true
+    echo 'main.py | tests/new.bats | New starts.' >> app/contracts.txt
+    select_report
+    [ "${lines[0]}" = "test-select: kind=part areas=app/contracts.txt files=3" ] || { echo "$output"; false; }
+    [[ "$output" != *"lib/tests/c.bats"* ]]
+}
+
+@test "a row of a test that was removed with its row, and a row with no test, name no file to run" {
+    publish_app_rows "${ROW_A}" "${ROW_B}"
+    echo 'main.py | - tried by hand | C starts.' >> app/contracts.txt
+    select_report
+    [ "${lines[0]}" = "test-select: kind=none areas=- files=0" ] || { echo "$output"; false; }
+    rm app/tests/b.bats
+    printf '%s\n' '# table' "${ROW_A}" > app/contracts.txt
+    select_report
+    [ "${lines[0]}" = "test-select: kind=part areas=app/contracts.txt files=1" ] || { echo "$output"; false; }
+    [ "${lines[1]}" = "app/tests/a.bats" ]
+}
+
+@test "a changed row of another shape selects every test and says which line" {
+    publish_app_rows "${ROW_A}"
+    echo 'main.py | tests/b.bats' >> app/contracts.txt
+    select_report
+    [ "${lines[0]}" = "${EVERY_TEST}" ] || { echo "$output"; false; }
+    [[ "$output" == *"note: app/contracts.txt:3: not "* ]] || { echo "$output"; false; }
+    publish_app_rows "${ROW_A}" 'main.py | tests/b.bats'
+    printf '%s\n' '# table' "${ROW_A}" "${ROW_B}" > app/contracts.txt
+    select_report
+    [ "${lines[0]}" = "${EVERY_TEST}" ] || { echo "$output"; false; }
+    [[ "$output" == *"note: app/contracts.txt (base):3: not "* ]] || { echo "$output"; false; }
+}
+
+@test "a row that names a test file that is not there selects every test and names it" {
+    publish_app_rows "${ROW_A}"
+    echo 'main.py | tests/gone.bats | Gone starts.' >> app/contracts.txt
+    select_report
+    [ "${lines[0]}" = "${EVERY_TEST}" ] || { echo "$output"; false; }
+    [[ "$output" == *"note: app/contracts.txt:3 names app/tests/gone.bats"* ]] || { echo "$output"; false; }
+}
+
+@test "a table whose change cannot be read selects every test and says so" {
+    publish_app_rows "${ROW_A}"
+    printf '\377\376\n' >> app/contracts.txt
+    select_report
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [ "${lines[0]}" = "${EVERY_TEST}" ] || { echo "$output"; false; }
+    [[ "$output" == *"note: cannot read the change of app/contracts.txt"* ]] || { echo "$output"; false; }
+    rm app/contracts.txt
+    select_report
+    [ "${lines[0]}" = "${EVERY_TEST}" ] || { echo "$output"; false; }
+    [[ "$output" == *"note: cannot read the change of app/contracts.txt"* ]] || { echo "$output"; false; }
+}
+
+@test "a row of a table is read against TEST_BASE, and a table the base does not hold is all added rows" {
+    publish_app_rows "${ROW_A}"
+    echo "${ROW_B}" >> app/contracts.txt
+    commit_all "add a row"
+    TEST_BASE="$(git rev-parse HEAD~1)" select_report
+    [ "${lines[0]}" = "test-select: kind=part areas=app/contracts.txt files=1" ] || { echo "$output"; false; }
+    git rm -q --cached app/contracts.txt
+    git update-ref HEAD "$(git commit-tree "$(git write-tree)" -p HEAD -m 'the base holds no table')"
+    TEST_BASE="$(git rev-parse HEAD)" select_report
+    [ "${lines[0]}" = "test-select: kind=part areas=app/contracts.txt files=2" ] || { echo "$output"; false; }
+}
+
+@test "a row added to the table of an area written from the root selects the file it names" {
+    printf '%s\n' 'tests/contracts.txt | . | tests/**/*.bats' > .tooling/repo/test-areas.txt
+    printf '# table\n' > tests/contracts.txt
+    write_bats tests/one.bats true
+    write_bats tests/two.bats true
+    commit_all "one area at the root"
+    git push -q origin HEAD:develop
+    echo 'src/app.py | tests/two.bats | Two starts.' >> tests/contracts.txt
+    select_report
+    [ "${lines[0]}" = "test-select: kind=part areas=tests/contracts.txt files=1" ] || { echo "$output"; false; }
+    [ "${lines[1]}" = "tests/two.bats" ]
 }

@@ -11,7 +11,9 @@
 #
 # The globs are written from the repository's root; `**` matches any number of folders and `*` stays inside one.
 # A change to a path that no area holds and no line here names runs every test, and the selection names the path:
-# add a line for it. The areas' tables, test-areas.txt and this file always run every test, whatever is written here.
+# add a line for it. test-areas.txt and this file always run every test, whatever is written here. A changed table of
+# an area runs the test files its added, removed and rewritten rows name (comments and blank lines run none), and
+# every test when the change cannot be read, a row has another shape or a named test file is not there.
 # Without this file every path that no area holds runs every test.
 #
 # These lines are the template's. Add the repository's own below them, for example:
