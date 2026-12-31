@@ -148,6 +148,13 @@ PYTHON
     [ "$(tr -d " " <<< "${lines[1]}")" = 19 ]
 }
 
+@test "a gate called from a shell already at the lowest priority runs its command" {
+    # Two steps of nice: macOS goes to 20 and refuses a further change, Linux stays at 19.
+    run nice -n 19 nice -n 19 "${HEAVY[@]}" --label tests -- echo ran
+    [ "${status}" -eq 0 ] || { echo "$output"; false; }
+    [ "${output}" = ran ] || { echo "$output"; false; }
+}
+
 @test "the claim names the run, the tab and the command's pid while it runs, and is gone after" {
     run heavy --label test:backend -- sh -c "for i in \$(seq 50); do grep -qs command_pid '${CLAIMS}'/*.json && break; sleep 0.1; done; cat '${CLAIMS}'/*.json; echo; echo \$\$ > '${BATS_TEST_TMPDIR}/pid'"
     [ "$status" -eq 0 ]
