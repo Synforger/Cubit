@@ -45,6 +45,7 @@ heavy_run (the outer one already holds the place), the command runs as it is, wi
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import signal
 import subprocess
@@ -259,12 +260,18 @@ def try_to_start(arguments: argparse.Namespace, claim: heavy_claim.HeavyClaim,
 
     def start() -> dict[str, object]:
         process = subprocess.Popen(arguments.command, env={**os.environ, ACTIVE_VARIABLE: arguments.label},
-                                   preexec_fn=lambda: os.nice(COMMAND_NICENESS))
+                                   preexec_fn=take_lowest_priority)
         started.append(process)
         return {"label": arguments.label, "sid": os.environ.get(SESSION_VARIABLE, ""), "command_pid": process.pid}
 
     claim.try_open(admit, start)
     return Attempt(reason, holders, started[0] if started else None)
+
+
+def take_lowest_priority() -> None:
+    """Lower this process to the lowest priority. macOS refuses the change to one that is there already: it stays there."""
+    with contextlib.suppress(PermissionError):
+        os.nice(COMMAND_NICENESS)
 
 
 def waiting_line(label: str, reading: memory_reading.MemoryReading, attempt: Attempt) -> str:
