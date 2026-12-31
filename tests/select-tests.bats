@@ -322,13 +322,39 @@ EVERY_TEST='test-select: kind=all areas=app/contracts.txt,lib/contracts.txt file
     [ "${lines[0]}" = "test-select: kind=part areas=lib/contracts.txt files=1" ] || { echo "$output"; false; }
 }
 
-@test "a new test file with its row selects its area and not the other one" {
+@test "a new test file with its row selects that file alone, whether git has seen it or not" {
     publish_app_rows "${ROW_A}" "${ROW_B}"
     write_bats app/tests/new.bats true
     echo 'main.py | tests/new.bats | New starts.' >> app/contracts.txt
+    local alone='test-select: kind=part areas=app/contracts.txt files=1'
+    select_report
+    [ "${lines[0]}" = "${alone}" ] || { echo "$output"; false; }
+    [ "${lines[1]}" = "app/tests/new.bats" ]
+    git add app/tests/new.bats
+    select_report
+    [ "${lines[0]}" = "${alone}" ] || { echo "$output"; false; }
+    commit_all "a new test"
+    select_report
+    [ "${lines[0]}" = "${alone}" ] || { echo "$output"; false; }
+    echo '# more' >> app/tests/a.bats
     select_report
     [ "${lines[0]}" = "test-select: kind=part areas=app/contracts.txt files=3" ] || { echo "$output"; false; }
-    [[ "$output" != *"lib/tests/c.bats"* ]]
+}
+
+@test "a new test file selects that file alone though an input of its area holds it, and runs another area whose input does" {
+    echo 'input app/contracts.txt | app/**' >> .tooling/repo/test-select.txt
+    commit_all "declare the area's own folder as its input"
+    git push -q origin HEAD:develop
+    write_bats app/tests/new.bats true
+    select_report
+    [ "${lines[0]}" = "test-select: kind=part areas=app/contracts.txt files=1" ] || { echo "$output"; false; }
+    echo 'input lib/contracts.txt | app/tests/**' >> .tooling/repo/test-select.txt
+    commit_all "declare it as an input of the other area"
+    git push -q origin HEAD:develop
+    write_bats app/tests/newer.bats true
+    select_report
+    [ "${lines[0]}" = "test-select: kind=part areas=lib/contracts.txt,app/contracts.txt files=2" ] || { echo "$output"; false; }
+    [[ "$output" == *"lib/tests/c.bats"* ]]
 }
 
 @test "a row of a test that was removed with its row, and a row with no test, name no file to run" {
