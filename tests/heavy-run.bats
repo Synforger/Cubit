@@ -141,6 +141,13 @@ PYTHON
     [ "$status" -eq 0 ]
 }
 
+@test "a command that passed the gate, and what it starts, run at the lowest priority" {
+    run heavy --label tests -- bash -c 'ps -o nice= -p $$; bash -c "ps -o nice= -p \$\$"'
+    [ "${status}" -eq 0 ]
+    [ "$(tr -d " " <<< "${lines[0]}")" = 19 ]
+    [ "$(tr -d " " <<< "${lines[1]}")" = 19 ]
+}
+
 @test "the claim names the run, the tab and the command's pid while it runs, and is gone after" {
     run heavy --label test:backend -- sh -c "for i in \$(seq 50); do grep -qs command_pid '${CLAIMS}'/*.json && break; sleep 0.1; done; cat '${CLAIMS}'/*.json; echo; echo \$\$ > '${BATS_TEST_TMPDIR}/pid'"
     [ "$status" -eq 0 ]

@@ -23,6 +23,9 @@ run_scripts.py take their claims under (heavy_claim.py); this run's claim there 
 `sid` (the `PWA_SID` of the tab that called, empty without one) and `command_pid`, for the watcher of the machine's
 memory that stops the bundle that started last.
 
+The command starts at the lowest CPU priority (nice 19), and what it starts inherits it: a run goes on beside the
+screens and the commands of the person at the machine without making them wait.
+
 `--where` says which machine runs it. `local` is this one, as above. A machine's name runs the committed HEAD there
 through the client's `tabs remote-run` (remote_run.py) and returns its exit code. It runs here, with one line saying
 why, when `tabs` has no `remote-run`, the repository is on no row of the platform's repository list, HEAD is not on
@@ -68,6 +71,8 @@ SESSION_VARIABLE = "PWA_SID"
 CI_VARIABLE = "CI"
 DEFAULT_POLL_SECONDS = 2.0
 DEFAULT_REPORT_SECONDS = 30.0
+# The lowest priority there is: the command takes the CPU nothing else asks for.
+COMMAND_NICENESS = 19
 EXIT_USAGE = 2
 EXIT_CANNOT_RUN = 126
 EXIT_NOT_FOUND = 127
@@ -253,7 +258,8 @@ def try_to_start(arguments: argparse.Namespace, claim: heavy_claim.HeavyClaim,
         return reason is None
 
     def start() -> dict[str, object]:
-        process = subprocess.Popen(arguments.command, env={**os.environ, ACTIVE_VARIABLE: arguments.label})
+        process = subprocess.Popen(arguments.command, env={**os.environ, ACTIVE_VARIABLE: arguments.label},
+                                   preexec_fn=lambda: os.nice(COMMAND_NICENESS))
         started.append(process)
         return {"label": arguments.label, "sid": os.environ.get(SESSION_VARIABLE, ""), "command_pid": process.pid}
 
