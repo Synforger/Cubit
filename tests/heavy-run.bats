@@ -418,3 +418,148 @@ SCRIPT
     run heavy -- true
     [ "$status" -eq 2 ]
 }
+
+# set_limits <line...> — the machine's settings of the time limit.
+set_limits() {
+    mkdir -p "${AGENT_PLATFORM_ROOT}/config/platform"
+    printf '%s\n' "$@" > "${AGENT_PLATFORM_ROOT}/config/platform/heavy-run.toml"
+}
+
+# ended <pid file...> — each process named has ended (one nothing has waited for yet counts), within 5 seconds.
+ended() {
+    local file pid state count
+    for file in "$@"; do
+        pid="$(cat "${file}")"
+        for count in $(seq 50); do
+            state="$(ps -o stat= -p "${pid}" 2>/dev/null || true)"
+            if [ -z "${state}" ] || [[ "${state}" == Z* ]]; then continue 2; fi
+            sleep 0.1
+        done
+        echo "still running: ${file} ${pid}"
+        return 1
+    done
+}
+
+# end_of_run — the exit code of the run left in the background.
+end_of_run() {
+    local code=0
+    wait "${RUN_PID}" || code=$?
+    RUN_PID=""
+    return "${code}"
+}
+
+@test "a command past its limit is stopped with its children and grandchildren and nothing else, and gives its place back" {
+    local tmp="${BATS_TEST_TMPDIR}"
+    cat > "${tmp}/tree.sh" <<SCRIPT
+echo \$\$ > '${tmp}/command.pid'
+sh -c 'echo \$\$ > "${tmp}/child.pid"; sleep 30 & echo \$! > "${tmp}/grandchild.pid"; wait' &
+wait
+SCRIPT
+    "${HEAVY[@]}" --label endless --limit-minutes 0.04 --settle-seconds 0 -- sh "${tmp}/tree.sh" \
+        > "${tmp}/out.txt" 2> "${tmp}/err.txt" 3>&- &
+    RUN_PID=$!
+    wait_for "${tmp}/command.pid" ""
+    set_line stop
+    run heavy --label build --settle-seconds 0 -- sh -c 'exit 7'
+    [ "$status" -eq 7 ]
+    [[ "$output" == *"reason=line behind=endless (0 min, 1 min left)"* ]] || { echo "$output"; false; }
+    local code=0
+    end_of_run || code=$?
+    [ "${code}" -eq 124 ] || { echo "${code}"; cat "${tmp}/err.txt"; false; }
+    local line="heavy_run: endless passed its time limit of 0.04 min and is stopped; give a run known to take longer --limit-minutes N"
+    [ "$(cat "${tmp}/err.txt")" = "${line}" ] || { cat "${tmp}/err.txt"; false; }
+    ended "${tmp}/command.pid" "${tmp}/child.pid" "${tmp}/grandchild.pid"
+    [ -z "$(ls "${CLAIMS}"/*.json 2>/dev/null)" ]
+}
+
+@test "a process that ignores the terminate is killed after the grace" {
+    local tmp="${BATS_TEST_TMPDIR}"
+    run heavy --label deaf --limit-minutes 0.03 --stop-grace-seconds 0.5 -- \
+        sh -c "sh -c 'trap \"\" TERM; echo \$\$ > \"${tmp}/deaf.pid\"; exec sleep 30' > /dev/null 2>&1 & wait"
+    [ "$status" -eq 124 ] || { echo "$output"; false; }
+    ended "${tmp}/deaf.pid"
+}
+
+@test "a command that was paused when its limit came is let go on, so it can end by its own handler" {
+    local tmp="${BATS_TEST_TMPDIR}"
+    run heavy --label paused --limit-minutes 0.03 --stop-grace-seconds 5 -- \
+        sh -c "trap 'echo ended > \"${tmp}/handled\"; exit 0' TERM; kill -STOP \$\$; sleep 30"
+    [ "$status" -eq 124 ] || { echo "$output"; false; }
+    [ "$(cat "${tmp}/handled")" = ended ] || { echo "$output"; false; }
+}
+
+@test "a process beside the command is left running when the command is stopped" {
+    sleep 30 3>&- &
+    local beside=$!
+    HOLDER_PIDS="${HOLDER_PIDS} ${beside}"
+    run heavy --label endless --limit-minutes 0.01 -- sleep 30
+    [ "$status" -eq 124 ] || { echo "$output"; false; }
+    kill -0 "${beside}"
+}
+
+@test "an id the system has given to another process since is not one of the command's" {
+    run env PYTHONPATH="${RUNNERS}" PYTHONDONTWRITEBYTECODE=1 python3 - <<'PYTHON'
+from time_limit import _Row, _tree_of
+rows = [_Row(10, 1, "S", "then"), _Row(11, 10, "S", "then"), _Row(20, 1, "S", "now"), _Row(21, 20, "S", "now"),
+        _Row(12, 11, "Z", "then")]
+print(sorted(_tree_of(rows, {10: "then", 20: "then"})))
+PYTHON
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [ "$output" = "[10, 11]" ] || { echo "$output"; false; }
+}
+
+@test "the machine's default_limit_minutes is the limit of a run that asks for none, and --limit-minutes wins over it" {
+    set_limits 'default_limit_minutes = 0.01'
+    run heavy --label endless -- sleep 30
+    [ "$status" -eq 124 ] || { echo "$output"; false; }
+    [[ "$output" == *"endless passed its time limit of 0.01 min"* ]] || { echo "$output"; false; }
+    run heavy --label long --limit-minutes 5 -- sh -c 'sleep 1.5; exit 7'
+    [ "$status" -eq 7 ] || { echo "$output"; false; }
+    [[ "$output" != *"time limit"* ]]
+}
+
+@test "the claim says the limit of the run, 60 minutes unless asked or set otherwise" {
+    local read_claim="for i in \$(seq 50); do grep -qs command_pid '${CLAIMS}'/*.json && break; sleep 0.1; done; cat '${CLAIMS}'/*.json"
+    run heavy --label build -- sh -c "${read_claim}"
+    [[ "$output" == *'"limit_minutes": 60.0'* ]] || { echo "$output"; false; }
+    run heavy --label build --settle-seconds 0 --limit-minutes 90 -- sh -c "${read_claim}"
+    [[ "$output" == *'"limit_minutes": 90.0'* ]] || { echo "$output"; false; }
+}
+
+@test "a run from a folder under no_limit_under, or in a remote-run worktree, has no limit" {
+    local tmp="${BATS_TEST_TMPDIR}"
+    mkdir -p "${tmp}/free/inside" "${tmp}/clone.worktrees/remote-run/build-abc/inside"
+    set_limits 'default_limit_minutes = 0.01' "no_limit_under = [\"${tmp}/free\"]"
+    local folder
+    for folder in "${tmp}/free" "${tmp}/free/inside" "${tmp}/clone.worktrees/remote-run/build-abc/inside"; do
+        cd "${folder}"
+        run heavy --label long --settle-seconds 0 -- sh -c "sleep 1; cat '${CLAIMS}'/*.json; exit 7"
+        [ "$status" -eq 7 ] || { echo "${folder}: $output"; false; }
+        [[ "$output" != *limit_minutes* ]] || { echo "${folder}: $output"; false; }
+    done
+}
+
+@test "a settings file that cannot be read gives no limit and is said in one line" {
+    local content
+    for content in 'default_limit_minutes =' 'default_limit_minutes = "60"' 'default_limit_minutes = 0' \
+        'no_limit_under = ["relative/folder"]' 'no_limit_under = "/one"' 'default_limit_minute = 5'; do
+        set_limits "${content}"
+        run heavy --label e2e --settle-seconds 0 -- sh -c 'exit 7'
+        [ "$status" -eq 7 ] || { echo "${content}: $output"; false; }
+        [ "${#lines[@]}" -eq 1 ] || { echo "${content}: $output"; false; }
+        [[ "$output" == "heavy_run: ${AGENT_PLATFORM_ROOT}/config/platform/heavy-run.toml cannot be read ("*"), so this run has no time limit" ]] \
+            || { echo "${content}: $output"; false; }
+    done
+}
+
+@test "a run that does not pass the gate has no limit, and a limit that is no number over 0 is a usage error" {
+    run env CI=true "${HEAVY[@]}" --label e2e --limit-minutes 0.001 -- sh -c 'sleep 0.5; exit 3'
+    [ "$status" -eq 3 ] || { echo "$output"; false; }
+    run env HEAVY_RUN_ACTIVE=outer "${HEAVY[@]}" --label e2e --limit-minutes 0.001 -- sh -c 'sleep 0.5; exit 4'
+    [ "$status" -eq 4 ] || { echo "$output"; false; }
+    local limit
+    for limit in 0 -1 nan inf; do
+        run heavy --label e2e --limit-minutes "${limit}" -- true
+        [ "$status" -eq 2 ] || { echo "${limit}: $output"; false; }
+    done
+}
