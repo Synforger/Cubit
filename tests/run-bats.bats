@@ -97,6 +97,45 @@ write_crowded() {
     [[ "$output" == *"red=0 again-by-itself=1"* ]]
 }
 
+# A real bats is red after an `ok` only when the signal of the limit comes in the moment the test's shell ends, so a
+# bats that turns its first green run of `t2` into such a run stands in.
+# run_ended_at_limit <seconds of t2> — a run of the suite under a limit of 5 with that bats.
+run_ended_at_limit() {
+    mkdir -p shim
+    printf '%s\n' '#!/usr/bin/env bash' "output=\$('$(command -v bats)' \"\$@\") || exit" \
+        "if [[ \"\$output\" == *' t2 in '* ]] && mkdir '${BATS_TEST_TMPDIR}/ended' 2>/dev/null; then" \
+        "    sed 's/ t2 in [0-9]*ms/ t2 in $1ms/' <<< \"\$output\"; exit 1" 'fi' \
+        'printf "%s\n" "$output"' > shim/bats
+    chmod +x shim/bats
+    run env PATH="${BATS_TEST_TMPDIR}/shim:${PATH}" "${RUN[@]}" --limit 5 --jobs 2 suite
+}
+
+@test "a test that passed as its limit ended, in a red file with no failed test, runs again" {
+    write_noted "${TESTS}/whole.bats" t1 t2 t3
+    run_ended_at_limit 5083
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [[ "$output" == *"whole.bats: past the limit beside other files (t2); again by itself"* ]] \
+        || { echo "$output"; false; }
+    [[ "$output" == *"red=0 again-by-itself=1"* ]] || { echo "$output"; false; }
+    [ "$(noted_tests whole.bats)" = "test_t1 test_t1 test_t2 test_t2 test_t3 test_t3 " ] || { echo "$output"; false; }
+}
+
+@test "a test that passed as its limit ended in a split file runs again and no other test with it" {
+    write_noted "${TESTS}/split.bats" t1 t2 t3
+    record_seconds suite/split.bats 60
+    run_ended_at_limit 5083
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [[ "$output" == *"red=0 again-by-itself=1"* ]] || { echo "$output"; false; }
+    [ "$(noted_tests split.bats)" = "test_t1 test_t2 test_t2 test_t3 " ] || { echo "$output"; false; }
+}
+
+@test "a red file whose tests all passed before the limit is red and is not run again" {
+    write_noted "${TESTS}/whole.bats" t1 t2 t3
+    run_ended_at_limit 4917
+    [ "$status" -eq 1 ] || { echo "$output"; false; }
+    [[ "$output" == *"red=1 again-by-itself=0"* ]] || { echo "$output"; false; }
+}
+
 @test "a test that is past the limit by itself too is red" {
     write_bats "${TESTS}/slow.bats" "sleep 10"
     run "${RUN[@]}" --limit 1 --jobs 2 "${TESTS}"
