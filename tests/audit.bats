@@ -2,7 +2,8 @@
 # Tests for .tooling/local-ci/audit.sh and audit_targets.py: the dependency lists `task audit` scans.
 #
 # A throwaway repository holds dependency lists at several depths (added to git's index, never committed), and stand-ins
-# for the scanners come first on PATH: a scanner reports findings when a file named VULN sits in its folder.
+# for the scanners come first on PATH: a scanner reports findings when a file named VULN sits in its folder. The stand-in
+# for uv names a weak package only where the lock is read with every extra, and finds it only in the list it is given.
 
 load helpers
 
@@ -27,7 +28,18 @@ setup() {
     printf '[project]\nname = "sub"\n' > "${REPO}/pkg/pyproject.toml"
     git -C "${REPO}" add -A .
     git -C "${REPO}" rm -rq --cached node_modules
-    stub uv 'echo "uv-ran: $PWD" >> "${STUB_LOG}"; [ -e VULN ] && { echo "Found 2 known vulnerabilities in 1 package"; exit 1; }; exit 0'
+    stub uv 'echo "uv-ran $1: $PWD" >> "${STUB_LOG}"
+case "$1" in
+    export)
+        [ ! -e BROKEN ] || { echo "the lock cannot be read" >&2; exit 2; }
+        echo "base==1.0"
+        for option in "$@"; do [ "${option}" != --all-extras ] || [ ! -e VULN ] || echo "weak==1.0"; done ;;
+    run)
+        while [ "$#" -gt 0 ] && [ "$1" != --requirement ]; do shift; done
+        [ "$#" -gt 1 ] || { echo "no list of packages to read"; exit 0; }
+        if grep -q "^weak==" "$2"; then echo "Found 2 known vulnerabilities in 1 package"; exit 1; fi
+        grep -q "^base==" "$2" ;;
+esac'
     stub pnpm 'echo "pnpm-ran: $PWD" >> "${STUB_LOG}"; [ -e VULN ] && { echo "3 vulnerabilities found"; exit 1; }; exit 0'
     stub npm 'echo "npm-ran: $PWD" >> "${STUB_LOG}"; exit 0'
     stub gitleaks 'echo "no leaks found"; exit 0'
@@ -63,7 +75,7 @@ run_audit() { run env -C "${REPO}" HOME="${BATS_TEST_TMPDIR}/home" PATH="${STUBS
 @test "the audit scans every listed folder, exits 1 on a red one and warns about what it did not check" {
     run_audit env
     [ "$status" -eq 1 ]
-    grep -q '^uv-ran: .*/repo$' "${STUB_LOG}"
+    grep -q '^uv-ran run: .*/repo$' "${STUB_LOG}"
     grep -q '^pnpm-ran: .*/repo/web$' "${STUB_LOG}"
     grep -q '^pnpm-ran: .*/repo/tools/deep/ui$' "${STUB_LOG}"
     grep -q '^npm-ran: .*/repo/legacy$' "${STUB_LOG}"
@@ -73,6 +85,23 @@ run_audit() { run env -C "${REPO}" HOME="${BATS_TEST_TMPDIR}/home" PATH="${STUBS
     [[ "$output" == *"pip-audit (., uv): findings"* ]]
     [[ "$output" == *"pnpm audit (web): clean"* ]]
     [[ "$output" == *"anon-scan: skipped"* ]]
+}
+
+@test "a weak package only an extra of uv.lock brings is a finding, and a lock without one is clean" {
+    run_audit env
+    [[ "$output" == *"pip-audit (., uv): findings (exit=1)"* ]]
+    rm "${REPO}/VULN"
+    run_audit env
+    [[ "$output" == *"pip-audit (., uv): clean"* ]]
+}
+
+@test "a uv.lock that cannot be read is red, never clean" {
+    : > "${REPO}/BROKEN"
+    run_audit env
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"the lock cannot be read"* ]]
+    [[ "$output" == *"pip-audit (., uv): findings (exit=2)"* ]]
+    if grep -q '^uv-ran run' "${STUB_LOG}"; then false; fi
 }
 
 @test "a scanner that is not installed is skipped, not counted clean" {
